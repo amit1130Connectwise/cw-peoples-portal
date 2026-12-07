@@ -920,7 +920,7 @@ async function buildDailyReport({
     `Critical: ${counts.critical}`,
     `High: ${counts.high}`,
     `Medium: ${counts.medium}`,
-    "Low: not counted",
+    `Low: ${counts.low}`,
     `New tickets today: ${newTickets.size}`
   ];
   for (const entry of [...newTickets.values()].sort((a, b) => a.jiraKey.localeCompare(b.jiraKey))) {
