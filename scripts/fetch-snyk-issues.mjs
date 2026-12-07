@@ -806,6 +806,144 @@ function jiraDetails(issue) {
   return text.length <= 255 ? text : `${text.slice(0, 252)}...`;
 }
 
+function teamDisplayName(teamOwner) {
+  const id = String(teamOwner || "TEAM-243")
+    .trim()
+    .replace(/^TEAM-/i, "");
+  return `Team-${id}`;
+}
+
+function reportDateLabel(date = new Date()) {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: process.env.REPORT_TIMEZONE || "Asia/Calcutta",
+    day: "numeric",
+    month: "short",
+    year: "numeric"
+  }).format(date);
+}
+
+function resolveGroupKeyFromSummary(summary, groupList) {
+  const matched = String(summary || "").match(/\[Snyk\]\s+([^—\s]+)/);
+  if (!matched) return "";
+  const token = matched[1].trim();
+  const hit = groupList.find(
+    (group) =>
+      group.packageName === token
+      || group.groupKey === token
+      || group.groupKey.endsWith(`/${token}`)
+  );
+  if (hit) return hit.groupKey;
+  return token.includes("/") ? token : `npm/${token}`;
+}
+
+function pickDisplayIssue(group, snykIssueId) {
+  const issues = group.issues.filter(
+    (issue) => issue.issueType === "package_vulnerability" || issue.issueType === "license"
+  );
+  const ranked = [...issues].sort(
+    (a, b) => (SEVERITY_RANK[b.severity] || 0) - (SEVERITY_RANK[a.severity] || 0)
+  );
+  if (snykIssueId) {
+    const exact = ranked.find((issue) => issue.snykIssueId === snykIssueId);
+    if (exact) return exact;
+  }
+  return ranked.find((issue) => issue.severity === "high") || ranked[0];
+}
+
+async function jiraSearch(jql) {
+  const email = (process.env.JIRA_EMAIL || "").trim();
+  const apiToken = (process.env.JIRA_API_TOKEN || "").trim();
+  if (!email || !apiToken) return null;
+  const site = (process.env.JIRA_SITE || "https://connectwisedev.atlassian.net").replace(/\/$/, "");
+  try {
+    const res = await fetch(`${site}/rest/api/3/search`, {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${email}:${apiToken}`).toString("base64")}`,
+        Accept: "application/json",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        jql,
+        maxResults: 50,
+        fields: ["summary", "created", "status"]
+      })
+    });
+    if (!res.ok) return null;
+    const body = await res.json();
+    return Array.isArray(body.issues) ? body.issues : [];
+  } catch {
+    return null;
+  }
+}
+
+async function buildDailyReport({
+  orgSlug,
+  branch,
+  counts,
+  groupList,
+  jiraResult,
+  teamOwner,
+  product,
+  projectKey
+}) {
+  const groupByKey = new Map(groupList.map((group) => [group.groupKey, group]));
+  const scope = `project = ${projectKey} AND "Team Owner" = ${teamOwner} AND "Product" = "${product}"`;
+  const jiraCreatedToday = await jiraSearch(`${scope} AND created >= startOfDay() ORDER BY created ASC`);
+  const jiraGroom = await jiraSearch(`${scope} AND status = "Ready to Groom" ORDER BY key ASC`);
+
+  const newTickets = new Map();
+  for (const item of jiraResult.created) {
+    if (!item.jiraKey) continue;
+    newTickets.set(item.jiraKey, {
+      jiraKey: item.jiraKey,
+      groupKey: item.groupKey,
+      snykIssueId: item.snykIssueId
+    });
+  }
+  if (jiraCreatedToday) {
+    for (const issue of jiraCreatedToday) {
+      if (!issue.key) continue;
+      newTickets.set(issue.key, {
+        jiraKey: issue.key,
+        groupKey: resolveGroupKeyFromSummary(issue.fields?.summary, groupList),
+        snykIssueId: ""
+      });
+    }
+  }
+
+  const lines = [
+    `Snyk daily count — ${teamDisplayName(teamOwner)}`,
+    `Org: ${orgSlug}`,
+    `Branch: ${branch}`,
+    `Date: ${reportDateLabel()}`,
+    `Critical: ${counts.critical}`,
+    `High: ${counts.high}`,
+    `Medium: ${counts.medium}`,
+    "Low: not counted",
+    `New tickets today: ${newTickets.size}`
+  ];
+  for (const entry of [...newTickets.values()].sort((a, b) => a.jiraKey.localeCompare(b.jiraKey))) {
+    const group = groupByKey.get(entry.groupKey);
+    if (!group) {
+      lines.push(`- ${entry.jiraKey} ${entry.groupKey || "unknown"}`);
+      continue;
+    }
+    const issue = pickDisplayIssue(group, entry.snykIssueId);
+    const cve = (issue.cve || [])[0] || "";
+    const cvePart = cve ? ` (${cve})` : "";
+    lines.push(`- ${entry.jiraKey} ${entry.groupKey} — ${issue.title}${cvePart}`);
+  }
+  const groom = jiraGroom || [];
+  lines.push(`Ready to Groom: ${groom.length}`);
+  if (!groom.length) lines.push("- none");
+  for (const issue of groom) {
+    const groupKey = resolveGroupKeyFromSummary(issue.fields?.summary, groupList);
+    lines.push(`- ${issue.key} ${groupKey || "unknown"}`);
+  }
+  return lines;
+}
+
 const createJira = process.env.SNYK_CREATE_JIRA === "1";
 const jiraResult = createJira
   ? await createLinkedTickets(groupList.filter((group) => group.ticketRequired))
@@ -838,6 +976,19 @@ const report = {
 };
 const reportPath = join(tmpdir(), `snyk-vuln-tickets-${orgSlug}.json`);
 writeFileSync(reportPath, JSON.stringify(report));
+
+const profileForReport = profileSettings(orgSlug);
+const jiraDefaultsForReport = orgConfig().jiraDefaults || {};
+const dailyLines = await buildDailyReport({
+  orgSlug,
+  branch,
+  counts,
+  groupList,
+  jiraResult,
+  teamOwner: jiraDefaultsForReport.teamOwner || "TEAM-243",
+  product: profileForReport?.product || "CW End User Portal",
+  projectKey: (process.env.JIRA_PROJECT_KEY || profileForReport?.jiraProjectKey || "CPL").trim()
+});
 
 function projectLabel(projectName) {
   const name = String(projectName || "");
@@ -902,4 +1053,9 @@ for (const item of jiraResult.skipped) {
   lines.push(`- ${item.groupKey} ${[item.jiraKey, item.reason].filter(Boolean).join(" — ")}`);
 }
 lines.push("", `REPORT_JSON=${reportPath}`);
-process.stdout.write(`${lines.join("\n")}\n`);
+const verbose = process.env.SNYK_VERBOSE === "1";
+if (verbose) {
+  process.stdout.write(`${lines.join("\n")}\n\n---\n\n${dailyLines.join("\n")}\n`);
+} else {
+  process.stdout.write(`${dailyLines.join("\n")}\n`);
+}
