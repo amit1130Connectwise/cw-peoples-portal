@@ -1,0 +1,52 @@
+{
+  "jiraFields": {
+    "product": "customfield_10039",
+    "productPortfolio": "customfield_10189",
+    "cvssScore": "customfield_10090",
+    "observedOn": "customfield_10117",
+    "vulnerabilitySource": "customfield_10193",
+    "details": "customfield_10188",
+    "vulnerabilityClassification": "customfield_10115",
+    "vulnerabilitySeverity": "customfield_12601",
+    "teamOwner": "customfield_10733",
+    "exposureClass": "customfield_12366",
+    "exploitable": "customfield_12367"
+  },
+  "jiraDefaults": {
+    "productPortfolio": "Business Management",
+    "observedOn": "Existing Product/Feature",
+    "vulnerabilitySource": "Automated Scanning-SCA",
+    "vulnerabilityClassification": "A6:2021-Vulnerable_and_Outdated_Components",
+    "assigneeAccountId": "712020:025bb195-e4d7-41d2-ab73-98110dba45af",
+    "teamOwner": "TEAM-243",
+    "exposureClassId": "15200"
+  },
+  "orgs": [
+    {
+      "slug": "bmm-customerportal",
+      "displayName": "BMM-CW End User Portal",
+      "branch": "dev",
+      "jiraProjectKey": "CPL",
+      "product": "CW End User Portal",
+      "productPortfolio": "Business Management",
+      "repositories": [
+        "cw/peoples-portal/federationgateway",
+        "cw/peoples-portal/peoplesportal.client",
+        "cw/peoples-portal/peoplesportal.admin.client",
+        "cw/peoples-portal/peoplesportal.api"
+      ]
+    },
+    {
+      "slug": "platform-wizard_asio",
+      "displayName": "Platform-PSA Platform",
+      "branch": "main",
+      "jiraProjectKey": "CWPSA",
+      "product": "CW PSA",
+      "productPortfolio": "Business Management",
+      "repositories": [
+        "platform/asiofication-service",
+        "platform/ui/asiofication-ui"
+      ]
+    }
+  ]
+}
